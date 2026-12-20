@@ -1,22 +1,31 @@
-import BbvaBot from '../bots/bbva';
 import express from 'express';
 
-const router = express.Router();
+export function createBbvaRouter(bot) {
+  const router = express.Router();
 
-router.post('/transactions', async function (req, res) {
-  if (!req.body.username || !req.body.password) {
-    res.status(400).json({ errors: [{ code: 'missing_credentials' }] });
-    return;
-  }
+  router.post('/transactions', async (req, res) => {
+    if (!req.body.username || !req.body.password) {
+      res.status(400).json({ errors: [{ code: 'missing_credentials' }] });
+      return;
+    }
 
-  const { error, data } =
-    await BbvaBot.fetch({ username: req.body.username, password: req.body.password });
+    try {
+      const { error, data } = await bot.fetch({
+        username: req.body.username,
+        password: req.body.password
+      });
 
-  if (error) {
-    res.status(500).json({ errors: [error] });
-  } else {
-    res.status(200).json(data);
-  }
-});
+      if (error) {
+        res.status(500).json({ errors: [error] });
+      } else {
+        res.status(200).json(data);
+      }
+    } catch (err) {
+      res.status(500).json({
+        errors: [{ code: 'run_error', meta: { data: err.toString() } }]
+      });
+    }
+  });
 
-export default router;
+  return router;
+}

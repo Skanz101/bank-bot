@@ -20,9 +20,10 @@ export function resolveBbvaBot({
   return BbvaBot;
 }
 
-export function createApp({ bot } = {}) {
+export function createApp({ bot, mode = process.env.BBVA_BOT_MODE } = {}) {
   const app = express();
-  const bbvaBot = resolveBbvaBot({ bot });
+  const botMode = mode === 'mock' ? 'mock' : 'live';
+  const bbvaBot = resolveBbvaBot({ bot, mode });
 
   app.disable('x-powered-by');
   app.use(express.json());
@@ -30,7 +31,7 @@ export function createApp({ bot } = {}) {
   app.use(express.static(publicDir));
 
   app.get('/health', (_req, res) => {
-    res.json({ ok: true, botMode: process.env.BBVA_BOT_MODE === 'mock' ? 'mock' : 'live' });
+    res.json({ ok: true, botMode });
   });
 
   app.get('/', (_req, res) => {

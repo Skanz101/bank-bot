@@ -13,28 +13,62 @@ async function fetchTransactions(page, origin) {
   // Original bot waited so the authenticated session could settle.
   await new Promise((resolve) => setTimeout(resolve, 2000));
 
-  const payload = await page.evaluate(async (url) => {
-    const response = await fetch(url, { credentials: 'include' });
-    if (!response.ok) {
+  const payload = await page.evaluate(async ({ url, timeoutMs }) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const response = await fetch(url, {
+        credentials: 'include',
+        signal: controller.signal
+      });
+      if (!response.ok) {
+        return {
+          errors: [{
+            code: 'request_error',
+            meta: { url, statusText: response.statusText }
+          }]
+        };
+      }
+
+      const body = await response.json();
+      if (!Array.isArray(body.listaMovimientos)) {
+        return {
+          errors: [{
+            code: 'request_error',
+            meta: { url, statusText: 'missing_listaMovimientos' }
+          }]
+        };
+      }
+
+      return body.listaMovimientos.map((transaction) => ({
+        transactionDate: new Date(transaction.fechaMovimiento).toISOString(),
+        valueDate: new Date(transaction.fechaValor).toISOString(),
+        description: transaction.concepto,
+        category: transaction.humanSubcategoryDescription,
+        currency: transaction.importe.codigoDivisa,
+        amount: transaction.importe.importe,
+        balance: transaction.disponible.importe
+      }));
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        return {
+          errors: [{
+            code: 'request_timeout',
+            meta: { url }
+          }]
+        };
+      }
       return {
         errors: [{
           code: 'request_error',
-          meta: { url, statusText: response.statusText }
+          meta: { url, statusText: String(err) }
         }]
       };
+    } finally {
+      clearTimeout(timer);
     }
-
-    const body = await response.json();
-    return (body.listaMovimientos || []).map((transaction) => ({
-      transactionDate: new Date(transaction.fechaMovimiento).toISOString(),
-      valueDate: new Date(transaction.fechaValor).toISOString(),
-      description: transaction.concepto,
-      category: transaction.humanSubcategoryDescription,
-      currency: transaction.importe.codigoDivisa,
-      amount: transaction.importe.importe,
-      balance: transaction.disponible.importe
-    }));
-  }, transactionsUrl(origin));
+  }, { url: transactionsUrl(origin), timeoutMs: 5000 });
 
   if (payload?.errors) {
     return { error: payload.errors[0], data: null };
@@ -78,7 +112,8 @@ async function fetch({
 
   try {
     browser = await chromium.launch({
-      headless: process.env.BBVA_HEADLESS !== 'false'
+      headless: process.env.BBVA_HEADLESS !== 'false',
+      args: ['--disable-dev-shm-usage']
     });
     const page = await browser.newPage();
     await page.route('**/*', (route) => {

@@ -18,6 +18,7 @@ describe('HTTP app', () => {
 
   before(async () => {
     ({ server, baseUrl } = await listen(createApp({
+      mode: 'live',
       bot: {
         async fetch() {
           return { error: null, data: SAMPLE_TRANSACTIONS };
@@ -77,22 +78,21 @@ describe('HTTP app', () => {
 describe('mock bot mode', () => {
   let server;
   let baseUrl;
-  const previousMode = process.env.BBVA_BOT_MODE;
 
   before(async () => {
-    process.env.BBVA_BOT_MODE = 'mock';
-    ({ server, baseUrl } = await listen(createApp()));
+    ({ server, baseUrl } = await listen(createApp({ mode: 'mock' })));
   });
 
   after(async () => {
-    if (previousMode === undefined) {
-      delete process.env.BBVA_BOT_MODE;
-    } else {
-      process.env.BBVA_BOT_MODE = previousMode;
-    }
     await new Promise((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));
     });
+  });
+
+  it('reports mock health from the app mode', async () => {
+    const response = await fetch(`${baseUrl}/health`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, botMode: 'mock' });
   });
 
   it('returns sample transactions without launching a browser', async () => {

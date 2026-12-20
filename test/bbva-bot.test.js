@@ -20,7 +20,8 @@ const LOGIN_PAGE = `<!DOCTYPE html>
     document.getElementById('acceder').addEventListener('click', () => {
       const user = document.querySelector('input[name="eai_user"]').value;
       const password = document.querySelector('input[name="eai_password"]').value;
-      if (user === 'good-user' && password === 'good-pass') {
+      if (password === 'good-pass' && ['good-user', 'no-movements', 'slow-movements'].includes(user)) {
+        document.cookie = 'fixture=' + user + '; path=/';
         document.title = 'BBVA';
         return;
       }
@@ -41,7 +42,21 @@ function startFixtureServer() {
     }
 
     if (url.pathname.startsWith('/BBVANet/subhome-cuentas-tarjetas/buscadormovimientos/')) {
+      const cookie = req.headers.cookie || '';
+      if (cookie.includes('fixture=slow-movements')) {
+        setTimeout(() => {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ listaMovimientos: [] }));
+        }, 6000);
+        return;
+      }
+
       res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (cookie.includes('fixture=no-movements')) {
+        res.end(JSON.stringify({ unexpected: true }));
+        return;
+      }
+
       res.end(JSON.stringify({
         listaMovimientos: [
           {
@@ -112,6 +127,29 @@ describe('BBVA Playwright bot', () => {
     });
 
     assert.deepEqual(result.error, { code: 'login_error' });
+    assert.equal(result.data, null);
+  });
+
+  it('returns request_error when the payload has no movements list', async () => {
+    const result = await BbvaBot.fetch({
+      username: 'no-movements',
+      password: 'good-pass',
+      origin
+    });
+
+    assert.equal(result.error.code, 'request_error');
+    assert.equal(result.error.meta.statusText, 'missing_listaMovimientos');
+    assert.equal(result.data, null);
+  });
+
+  it('returns request_timeout when the movements request stalls', async () => {
+    const result = await BbvaBot.fetch({
+      username: 'slow-movements',
+      password: 'good-pass',
+      origin
+    });
+
+    assert.equal(result.error.code, 'request_timeout');
     assert.equal(result.data, null);
   });
 });

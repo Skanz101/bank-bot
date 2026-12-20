@@ -33,20 +33,37 @@
   <script>
     const form = document.getElementById('transactions-form');
     const result = document.getElementById('result');
+    const submit = form.querySelector('input[type="submit"]');
+    let inFlight = false;
 
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
+      if (inFlight) {
+        return;
+      }
+
+      inFlight = true;
+      submit.disabled = true;
       result.hidden = false;
       result.textContent = 'Loading…';
 
-      const body = new URLSearchParams(new FormData(form));
-      const response = await fetch('/bbva/transactions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body
-      });
-      const payload = await response.json();
-      result.textContent = JSON.stringify(payload, null, 2);
+      try {
+        const body = new URLSearchParams(new FormData(form));
+        const response = await fetch('/bbva/transactions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body
+        });
+        const payload = await response.json();
+        result.textContent = JSON.stringify(payload, null, 2);
+      } catch (err) {
+        result.textContent = JSON.stringify({
+          errors: [{ code: 'run_error', meta: { data: String(err) } }]
+        }, null, 2);
+      } finally {
+        inFlight = false;
+        submit.disabled = false;
+      }
     });
   </script>
 </body>

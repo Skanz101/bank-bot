@@ -1,15 +1,9 @@
-import bbva from './routes/bbva';
-import express from 'express';
-import bodyParser from 'body-parser';
+import { createApp } from './app.js';
 
+const port = Number(process.env.PORT) || 5000;
+const app = createApp();
 
-const app = express();
-
-app.use(bodyParser.json());
-app.use(bodyParser.urlencoded({ extended: true }));
-
-app.use(express.static('public'));
-app.use('/bbva', bbva);
-
-const port = process.env.PORT || 5000;
-app.listen(port, () => console.log('BankBotsBank running on port', port));
+app.listen(port, () => {
+  const mode = process.env.BBVA_BOT_MODE === 'mock' ? 'mock' : 'live';
+  console.log(`BankBotsBank running on port ${port} (${mode} bot)`);
+});

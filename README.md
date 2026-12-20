@@ -1,16 +1,51 @@
 # BankBotsBank
 
-BankBotsBank is an open effort to provide free and comprehensive programmatic access to personal accounts data on any bank of the world. It's an *enabler* of new fintech applications.
+BankBotsBank is a small Express app that exposes BBVA account transactions as JSON. The original project used Nightmare and Node 6; this version runs on current Node with Playwright.
 
-Hopefully some day all banks will provide an API, like [Mondo](https://medium.com/@jamesallison/mondo-hackathon-e504883a4a05#.9s5i1f3je), but in the meantime the only way to get programmatic access to bank accounts is through screen scraping. Developing this kind of software without the collaboration of banks requires to have accounts in all of them, with all the products (savings accounts, credit cards...) We think the most effective approach is an open-source, distributed effort where each developer uses their own bank account to implement a bot for that bank.
+## Local setup
 
-The first bot that has been implemented returns a JavaScript object (or JSON in the web interface) with the most recent transactions of the user's main account in the Spanish bank BBVA. You can easily try it through this [web form](http://bankbotsbank-env.us-west-2.elasticbeanstalk.com/bbva/).
+Requires Node 20 or newer.
 
-It uses [Nightmare](https://github.com/segmentio/nightmare), a browser automation library that uses Electron (based on Chromium) under the covers. The [code of the BBVA bot](https://github.com/bankbotsbank/bankbotsbank/blob/master/src/bots/bbva/index.js) can be used as an example to develop bots for other banks.
+```bash
+npm install
+npx playwright install chromium
+```
 
-This repo also contains the Dockerfile used to deploy the project to AWS Elastic Beanstalk (this is where the [BBVA test form](http://bankbotsbank-env.us-west-2.elasticbeanstalk.com/bbva/) and bot are hosted). It shows how to use `xvfb-run` to run Nightmare on a computer without a graphical display.
+Start the server in mock mode to try the form without contacting a bank or using real credentials:
 
-## [Discuss on Hacker News](https://news.ycombinator.com/item?id=11241713)
+```bash
+BBVA_BOT_MODE=mock npm start
+```
+
+Then open [http://127.0.0.1:5000/bbva/](http://127.0.0.1:5000/bbva/). Any non-empty username and password returns sample transactions.
+
+Live mode is the default (`npm start`). It still uses the 2016 BBVA page flow and will fail if that site no longer matches those selectors. Do not send real bank credentials to an untrusted host.
+
+## API
+
+`POST /bbva/transactions`
+
+- Form or JSON body with `username` and `password`
+- `400` with `missing_credentials` when either field is empty
+- `200` with a transaction array on success
+- `500` with a bot error code on failure
+
+`GET /health` returns `{ "ok": true }`.
+
+## Tests
+
+```bash
+npm test
+```
+
+The suite covers the HTTP API, mock mode, and the Playwright bot against a local fixture. It does not log into BBVA.
+
+## Docker
+
+```bash
+docker build -t bank-bot .
+docker run --rm -p 5000:5000 -e BBVA_BOT_MODE=mock bank-bot
+```
 
 ## License
 

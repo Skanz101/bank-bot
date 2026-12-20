@@ -1,154 +1,145 @@
-import Nightmare from 'nightmare';
+import { chromium } from 'playwright';
 
+const DEFAULT_ORIGIN = 'https://www.bbva.es';
+const LOGIN_PATH = '/particulares/index.jsp';
+const TRANSACTIONS_PATH =
+  '/BBVANet/subhome-cuentas-tarjetas/buscadormovimientos/0?numeroMovimientosPorPagina=20';
 
-Nightmare.action('fetchTransactionsJson', function (done) {
-  this.evaluate_now(
-    function () {
-      var bodyDataset = document.getElementsByTagName('body')[0].dataset;
-      var url = 'https://www.bbva.es/BBVANet/subhome-cuentas-tarjetas/buscadormovimientos/0?numeroMovimientosPorPagina=20';
-      var xhr = new XMLHttpRequest();
+function transactionsUrl(origin) {
+  return new URL(TRANSACTIONS_PATH, origin).toString();
+}
 
-      if (!xhr) {
-        bodyDataset.transactions =
-          JSON.stringify({ errors: [{ code: 'cannot_create_xmlhttprequest' }] });
-      } else {
-        xhr.ontimeout = function () {
-          bodyDataset.transactions =
-            JSON.stringify({ errors: [{ code: 'request_timeout', meta: { url: url } }] });
+async function fetchTransactions(page, origin) {
+  // Original bot waited so the authenticated session could settle.
+  await new Promise((resolve) => setTimeout(resolve, 2000));
+
+  const payload = await page.evaluate(async ({ url, timeoutMs }) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const response = await fetch(url, {
+        credentials: 'include',
+        signal: controller.signal
+      });
+      if (!response.ok) {
+        return {
+          errors: [{
+            code: 'request_error',
+            meta: { url, statusText: response.statusText }
+          }]
         };
-        xhr.onload = function() {
-          if (xhr.readyState === 4) {
-            if (xhr.status === 200) {
-              var transactions =
-                JSON.parse(xhr.responseText).listaMovimientos.map(function(t) {
-                  return {
-                    transactionDate: new Date(t.fechaMovimiento).toISOString(),
-                    valueDate: new Date(t.fechaValor).toISOString(),
-
-                    description: t.concepto,
-
-                    category: t.humanSubcategoryDescription,
-
-                    currency: t.importe.codigoDivisa,
-                    amount: t.importe.importe,
-
-                    // Sometimes in BBVA...
-                    // disponible: {importe: 1239.7600000000002
-                    balance: t.disponible.importe
-                  };
-                });
-              bodyDataset.transactions = JSON.stringify(transactions);
-            } else {
-              bodyDataset.transactions = JSON.stringify({
-                errors: [{
-                  code: 'request_error',
-                  meta: { url: url, statusText: xhr.statusText }
-                }]
-              });
-            }
-          }
-        };
-        xhr.open('GET', url, true);
-        xhr.timeout = 5000;
-        xhr.send();
       }
-    },
-    done
-  );
-});
 
+      const body = await response.json();
+      if (!Array.isArray(body.listaMovimientos)) {
+        return {
+          errors: [{
+            code: 'request_error',
+            meta: { url, statusText: 'missing_listaMovimientos' }
+          }]
+        };
+      }
 
-function fetchTransactions(nightmare) {
-  return new Promise((resolve, reject) => {
-    nightmare
-      // `wait` required for fetchTransactionsJson() to work (sometimes doesn't
-      // work with only 1.5 seconds)
-      .wait(2000)
-      .fetchTransactionsJson()
-      .wait('body[data-transactions]')
-      .evaluate(function () {
-        // this is set by fetchTransactionsJson()
-        return document.getElementsByTagName('body')[0].dataset.transactions;
-      })
-      .run(function (err, transactionsJson) {
-        let result;
-        if (err) {
-          result = {
-            error: { code: 'run_error', meta: { data: err.toString() } },
-            data: { session: nightmare }
-          };
-        } else {
-          const transactions = JSON.parse(transactionsJson);
-          result = transactions.errors ?
-            { error: transactions.errors[0], data: { session: nightmare } } :
-            { error: null, data: { transactions , session: nightmare } };
-        }
-        resolve(result);
-      });
-  });
-}
+      return body.listaMovimientos.map((transaction) => ({
+        transactionDate: new Date(transaction.fechaMovimiento).toISOString(),
+        valueDate: new Date(transaction.fechaValor).toISOString(),
+        description: transaction.concepto,
+        category: transaction.humanSubcategoryDescription,
+        currency: transaction.importe.codigoDivisa,
+        amount: transaction.importe.importe,
+        balance: transaction.disponible.importe
+      }));
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        return {
+          errors: [{
+            code: 'request_timeout',
+            meta: { url }
+          }]
+        };
+      }
+      return {
+        errors: [{
+          code: 'request_error',
+          meta: { url, statusText: String(err) }
+        }]
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }, { url: transactionsUrl(origin), timeoutMs: 5000 });
 
-function login(username, password) {
-  return new Promise((resolve, reject) => {
-    const nightmare = new Nightmare({ images: false, waitTimeout: 10000 });
-    nightmare
-      .goto('https://www.bbva.es/particulares/index.jsp')
-      .click('.c-menu-accesoUsuario .c-botones-generico')
-      .type('input[name="eai_user"]', username)
-      .type('input[name="eai_password"]', password)
-      .click('#acceder')
-      .wait(function () {
-        var isLoginResultAvailable = false;
-        var pattern = /Online banking by BBVA|Banca Online de BBVA/i;
-
-        if (document.title.match(pattern)) {
-          // Handles client side validation errors like
-          // "The Tax Code letter is incorrect".
-          var validationOutput =
-            document.getElementById('validationSummaryOutput');
-          // `textContent` because `innerText` is non-standard
-          // https://developer.mozilla.org/en-US/docs/Web/API/Node/innerText
-          isLoginResultAvailable =
-            validationOutput &&
-            validationOutput.textContent.trim() !== '';
-        } else if (['Error', 'BBVA'].includes(document.title)) {
-          isLoginResultAvailable = true;
-        }
-        return isLoginResultAvailable;
-      })
-      .evaluate(function () {
-        // "BBVA" is the title of the page on successful login
-        return document.title === 'BBVA';
-      })
-      .run(function (err, wasLoginSuccessful) {
-        let error;
-
-        if (err) {
-          error = { code: 'run_error', meta: { data: err.toString() } };
-        } else if (wasLoginSuccessful) {
-          error = null;
-        } else {
-          error = { code: 'login_error' };
-        }
-        resolve({ error, data: nightmare });
-      });
-  });
-}
-
-async function fetch({ username, password }) {
-  let error;
-  let transactions;
-  let session;
-
-  ({ error, data: session } = await login(username, password));
-  if (!error) {
-    ({ error, data: { transactions, session } } = await fetchTransactions(session));
+  if (payload?.errors) {
+    return { error: payload.errors[0], data: null };
   }
-  session
-    .end()
-    // Without then(), for some reason, the Electron process is not closed
-    .then();
-  return { error, data: transactions };
+
+  return { error: null, data: payload };
 }
 
-export default { login, fetch };
+async function login(page, username, password, origin) {
+  await page.goto(new URL(LOGIN_PATH, origin).toString(), {
+    waitUntil: 'domcontentloaded',
+    timeout: 10000
+  });
+  await page.click('.c-menu-accesoUsuario .c-botones-generico');
+  await page.fill('input[name="eai_user"]', username);
+  await page.fill('input[name="eai_password"]', password);
+  await page.click('#acceder');
+
+  await page.waitForFunction(() => {
+    const pattern = /Online banking by BBVA|Banca Online de BBVA/i;
+    if (document.title.match(pattern)) {
+      const validationOutput = document.getElementById('validationSummaryOutput');
+      return Boolean(validationOutput && validationOutput.textContent.trim() !== '');
+    }
+    return ['Error', 'BBVA'].includes(document.title);
+  }, null, { timeout: 10000 });
+
+  const title = await page.title();
+  if (title === 'BBVA') {
+    return { error: null };
+  }
+  return { error: { code: 'login_error' } };
+}
+
+async function fetch({
+  username,
+  password,
+  origin = process.env.BBVA_ORIGIN || DEFAULT_ORIGIN
+} = {}) {
+  let browser;
+
+  try {
+    browser = await chromium.launch({
+      headless: process.env.BBVA_HEADLESS !== 'false',
+      args: ['--disable-dev-shm-usage']
+    });
+    const page = await browser.newPage();
+    await page.route('**/*', (route) => {
+      if (route.request().resourceType() === 'image') {
+        return route.abort();
+      }
+      return route.continue();
+    });
+
+    const loginResult = await login(page, username, password, origin);
+    if (loginResult.error) {
+      return { error: loginResult.error, data: null };
+    }
+
+    return await fetchTransactions(page, origin);
+  } catch (err) {
+    return {
+      error: { code: 'run_error', meta: { data: err.toString() } },
+      data: null
+    };
+  } finally {
+    if (browser) {
+      await browser.close();
+    }
+  }
+}
+
+export default { fetch };
+export { fetch, DEFAULT_ORIGIN };
